@@ -907,6 +907,23 @@ class TestGetAccessToken:
         assert token == "new_access"
         assert json.loads(token_file.read_text())["refresh_token"] == "new_refresh"
 
+    def test_rejected_stored_token_falls_back_to_the_secret(self, tmp_path):
+        token_file = tmp_path / "tokens.json"
+        token_file.write_text(json.dumps({"refresh_token": "revoked"}))
+        rejected = _mock_response({}, status=400)
+        rejected.text = '{"error":"invalid_grant"}'
+        rejected.raise_for_status.side_effect = requests.HTTPError(response=rejected)
+        accepted = _mock_response({"access_token": "new_access", "refresh_token": "new_refresh"})
+        with patch.object(ntz, "TOKEN_FILE", str(token_file)), \
+             patch("requests.post", side_effect=[rejected, accepted]) as post:
+            assert ntz.get_access_token() == "new_access"
+        assert post.call_args[1]["data"]["refresh_token"] == ntz.NETATMO_REFRESH_TOKEN
+        assert json.loads(token_file.read_text())["refresh_token"] == "new_refresh"
+
+    def test_redact_hides_busybar_token(self):
+        with patch.object(ntz, "BUSYBAR_TOKEN", "busy-secret-token"):
+            assert "busy-secret-token" not in ntz._redact("x busy-secret-token y")
+
 
 class TestSecret:
     def test_reads_from_secret_file(self):

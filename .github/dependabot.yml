@@ -17,6 +17,12 @@ updates:
       time: "06:00"
     commit-message:
       prefix: "docker"
+    ignore:
+      # Python minor/major bumps are done by hand together with python-version in CI
+      - dependency-name: python
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
 
   - package-ecosystem: pip
     directory: /

@@ -138,7 +138,7 @@ def _safe_url(url: str) -> str:
 def _redact(text: str) -> str:
     for secret in (NETATMO_CLIENT_SECRET, NETATMO_REFRESH_TOKEN, ZO_IMPORT_KEY, OPENAQ_API_KEY,
                    NTFY_TOKEN, NTFY_TOPIC, ALERT_WEBHOOK_URL, CALLMEBOT_APIKEY, CALLMEBOT_PHONE,
-                   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID):
+                   TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, BUSYBAR_TOKEN):
         if secret and len(secret) >= 6:
             text = text.replace(secret, "***")
     return text
@@ -256,7 +256,17 @@ def refresh_access_token(refresh_token: str) -> dict:
 
 def get_access_token() -> str:
     tokens = load_tokens()
-    new = refresh_access_token(tokens["refresh_token"])
+    try:
+        new = refresh_access_token(tokens["refresh_token"])
+    except requests.HTTPError as exc:
+        # The stored token was revoked or expired. A newly issued one arrives in the secret,
+        # which the token file would otherwise shadow forever.
+        rejected = exc.response is not None and exc.response.status_code == 400 \
+            and "invalid_grant" in str(exc.response.text)
+        if not rejected or tokens["refresh_token"] == NETATMO_REFRESH_TOKEN:
+            raise
+        log.warning("Stored refresh token was rejected, trying NETATMO_REFRESH_TOKEN")
+        new = refresh_access_token(NETATMO_REFRESH_TOKEN)
     save_tokens({"refresh_token": new["refresh_token"]})
     return new["access_token"]
 
@@ -1352,7 +1362,8 @@ def _iteration() -> bool:
     # derived station values - only from fresh data
     outdoor_temp = values.get("netatmo_outdoor_temp")
     if isinstance(outdoor_temp, (int, float)):
-        wind_kmh = float(values.get("netatmo_wind_speed", 0) or fetch_wind_speed())
+        wind = values.get("netatmo_wind_speed")   # 0 is a real reading (calm), not a missing one
+        wind_kmh = float(fetch_wind_speed() if wind is None or wind == STALE_VALUE else wind)
         outdoor_humidity = values.get("netatmo_outdoor_humidity", 50)
         if isinstance(outdoor_humidity, (int, float)):
             values["netatmo_outdoor_feels_like"] = feels_like(outdoor_temp, outdoor_humidity, wind_kmh)
